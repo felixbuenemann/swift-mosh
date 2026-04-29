@@ -44,6 +44,11 @@ public actor MoshClientSession {
     /// roundtrip would feel laggy).
     public var estimatedRttMs: Double? { srttMs }
 
+    /// Optional callbacks invoked at keystroke-enqueue and RTT-sample
+    /// sites. Default is a no-op `MoshSessionPredictorHooks()`, so
+    /// embedders that don't care about prediction pay zero cost.
+    public var predictorHooks: MoshSessionPredictorHooks = .init()
+
     private var engine: TransportEngine?
     private var receiveTask: Task<Void, Never>?
     private var maintenanceTask: Task<Void, Never>?

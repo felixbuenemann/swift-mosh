@@ -81,6 +81,40 @@ public enum MoshClientOp: Sendable, Hashable, Codable {
     case resize(cols: Int32, rows: Int32)
 }
 
+/// Optional callbacks an embedder can install on a MoshClientSession
+/// to drive a typing predictor (or any other observer of
+/// keystroke-flight + RTT events). All closures default to no-op so
+/// embedders that don't care about prediction pay zero cost.
+///
+/// `MoshHostOp.echoAck(UInt64)` (already exposed on `hostOpStream`)
+/// is the symmetric inbound signal — the server confirming "I
+/// processed your input up to N." Predictors typically use that
+/// to retire pending entries; no separate hook needed.
+public struct MoshSessionPredictorHooks: Sendable {
+    /// Fired immediately after a keystroke `MoshClientOp` has been
+    /// encoded and sent. The predictor uses (stateNum, bytes) to
+    /// add an entry to its pending-predictions queue keyed by
+    /// stateNum, and `srttMs` to gate visibility adaptively.
+    public var onKeystrokeEnqueued: @Sendable (
+        _ stateNum: UInt64,
+        _ bytes: Data,
+        _ srttMs: Double?
+    ) -> Void
+
+    /// Fired when a fresh RTT sample updates the smoothed RTT
+    /// estimate. Used by the predictor for visibility-gating
+    /// hysteresis when the user isn't actively typing.
+    public var onRttSampleReceived: @Sendable (_ ms: Double) -> Void
+
+    public init(
+        onKeystrokeEnqueued: @escaping @Sendable (UInt64, Data, Double?) -> Void = { _, _, _ in },
+        onRttSampleReceived: @escaping @Sendable (Double) -> Void = { _ in }
+    ) {
+        self.onKeystrokeEnqueued = onKeystrokeEnqueued
+        self.onRttSampleReceived = onRttSampleReceived
+    }
+}
+
 public protocol MoshHostOpSink: Sendable {
     func apply(hostOps: [MoshHostOp]) async
 }
