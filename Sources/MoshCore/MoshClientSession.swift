@@ -23,7 +23,9 @@ public actor MoshClientSession {
 
     private(set) public var endpoint: MoshEndpoint
     private(set) public var config: MoshClientConfig
-    private(set) public var state: MoshSessionState = .idle
+    private(set) public var state: MoshSessionState = .idle {
+        didSet { broadcastState() }
+    }
     private(set) public var failure: MoshSessionFailure?
 
     private var engine: TransportEngine?
@@ -57,6 +59,7 @@ public actor MoshClientSession {
     private let consecutiveFailureLimit: UInt32 = 8
 
     private var hostStreamContinuations: [UUID: AsyncStream<MoshHostOp>.Continuation] = [:]
+    private var stateStreamContinuations: [UUID: AsyncStream<MoshSessionState>.Continuation] = [:]
 
     private let debugEnabled = ProcessInfo.processInfo.environment["SWIFTMOSH_DEBUG_REAL_E2E"] == "1"
 
@@ -201,6 +204,56 @@ public actor MoshClientSession {
             continuation.onTermination = { [weak self] _ in
                 Task { await self?.removeHostStreamContinuation(streamID) }
             }
+        }
+    }
+
+    /// Stream of `state` transitions. Yields the current state
+    /// immediately on subscribe (so late subscribers see the
+    /// session's current value without missing it), then yields
+    /// every subsequent state mutation. The stream finishes when
+    /// the session enters a terminal state (`.stopped` / `.failed`)
+    /// — consumers can `for await` it without their own polling
+    /// loop.
+    ///
+    /// Multiple concurrent subscribers are supported; each gets
+    /// their own AsyncStream backed by a separate continuation.
+    public func stateStream() -> AsyncStream<MoshSessionState> {
+        let streamID = UUID()
+        return AsyncStream(MoshSessionState.self, bufferingPolicy: .unbounded) { continuation in
+            continuation.yield(self.state)
+            // Already-terminal sessions: yield once and finish.
+            switch self.state {
+            case .stopped, .failed: continuation.finish()
+            default:
+                self.stateStreamContinuations[streamID] = continuation
+                continuation.onTermination = { [weak self] _ in
+                    Task { await self?.removeStateStreamContinuation(streamID) }
+                }
+            }
+        }
+    }
+
+    private func broadcastState() {
+        for continuation in stateStreamContinuations.values {
+            continuation.yield(state)
+        }
+        switch state {
+        case .stopped, .failed:
+            finishStateStreams()
+        default:
+            break
+        }
+    }
+
+    private func removeStateStreamContinuation(_ streamID: UUID) {
+        stateStreamContinuations.removeValue(forKey: streamID)
+    }
+
+    private func finishStateStreams() {
+        let continuations = stateStreamContinuations.values
+        stateStreamContinuations.removeAll(keepingCapacity: false)
+        for continuation in continuations {
+            continuation.finish()
         }
     }
 
