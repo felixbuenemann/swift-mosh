@@ -47,7 +47,17 @@ public actor MoshClientSession {
     /// Optional callbacks invoked at keystroke-enqueue and RTT-sample
     /// sites. Default is a no-op `MoshSessionPredictorHooks()`, so
     /// embedders that don't care about prediction pay zero cost.
-    public var predictorHooks: MoshSessionPredictorHooks = .init()
+    /// Must be set via `setPredictorHooks(_:)` from outside the actor.
+    private(set) public var predictorHooks: MoshSessionPredictorHooks = .init()
+
+    /// Install or replace the predictor hooks. Pass a default-constructed
+    /// `MoshSessionPredictorHooks()` to clear them. The replacement is
+    /// effective on the next event after this call returns; in-flight
+    /// callbacks invoked from prior actor-hops still run with the old
+    /// hooks (Swift actor reentrancy semantics).
+    public func setPredictorHooks(_ hooks: MoshSessionPredictorHooks) {
+        self.predictorHooks = hooks
+    }
 
     private var engine: TransportEngine?
     private var receiveTask: Task<Void, Never>?
