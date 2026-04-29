@@ -213,6 +213,10 @@ public actor MoshClientSession {
         pendingOutbound[stateNum] = pending
         pendingOutboundOrder.append(stateNum)
         lastSentStateNum = stateNum
+
+        if case .keystrokes(let bytes) = op {
+            predictorHooks.onKeystrokeEnqueued(stateNum, bytes, srttMs)
+        }
     }
 
     public func drainHostOps() async -> [MoshHostOp] {
@@ -697,6 +701,8 @@ public actor MoshClientSession {
             Double(config.maxRtoMs),
             max(Double(config.initialRtoMs), candidate)
         )
+
+        predictorHooks.onRttSampleReceived(srtt)
     }
 
     private func acknowledgePendingOutbound(through ackNum: UInt64) {
