@@ -79,7 +79,18 @@ public enum MoshServerOutputParser {
         throw MoshBootstrapError.invalidConnectLine
     }
 
-    static func classifyFailure(from output: String) -> MoshBootstrapError? {
+    /// Classify a chunk of mosh-server / shell output (typically
+    /// stdout + stderr from a failed bootstrap exec) into a
+    /// `MoshBootstrapError`. Pattern-matches on common failure
+    /// strings: missing binary on `$PATH`, permission denied, etc.
+    /// Returns nil when no known pattern is recognised.
+    ///
+    /// Public so SSH-side bootstrap drivers can call this from
+    /// their own non-zero-exit path — `parse(_:)` only invokes it
+    /// as a fallback when no `MOSH CONNECT` line is found, so
+    /// callers that bail out earlier (e.g. on `exit != 0`) would
+    /// otherwise duplicate the regex.
+    public static func classifyFailure(from output: String) -> MoshBootstrapError? {
         let lowercased = output.lowercased()
 
         if lowercased.contains("permission denied") {
