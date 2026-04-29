@@ -28,6 +28,22 @@ public actor MoshClientSession {
     }
     private(set) public var failure: MoshSessionFailure?
 
+    /// `lastSentStateNum - lastRemoteAckedStateNum` — number of input
+    /// state-numbers the embedder has sent that the server hasn't
+    /// confirmed yet. A typing predictor can use this to size its
+    /// "pending predictions" working set without separately tracking
+    /// both fields.
+    public var unackedStateGap: UInt64 {
+        lastSentStateNum &- lastRemoteAckedStateNum
+    }
+
+    /// Smoothed round-trip-time estimate in milliseconds, or nil if
+    /// no RTT samples have been received yet. Embedders writing a
+    /// typing predictor use this to gate visibility (mosh's adaptive
+    /// mode shows predictions only when SRTT is high enough that the
+    /// roundtrip would feel laggy).
+    public var estimatedRttMs: Double? { srttMs }
+
     private var engine: TransportEngine?
     private var receiveTask: Task<Void, Never>?
     private var maintenanceTask: Task<Void, Never>?
@@ -35,8 +51,14 @@ public actor MoshClientSession {
     private var pendingHostOps: [MoshHostOp] = []
     private var pendingTransportSnapshot: TransportRuntimeSnapshot?
 
-    private var lastSentStateNum: UInt64 = 0
+    private(set) public var lastSentStateNum: UInt64 = 0
     private var latestReceivedStateNum: UInt64 = 0
+
+    /// Highest input state number the server has acknowledged. Updated
+    /// by `acknowledgePendingOutbound`. Useful for embedders writing
+    /// a typing predictor — pending entries with `stateNum <= this`
+    /// have been processed by the server and can be cleared.
+    private(set) public var lastRemoteAckedStateNum: UInt64 = 0
 
     private var pendingOutbound: [UInt64: PendingOutboundInstruction] = [:]
     private var pendingOutboundOrder: [UInt64] = []
@@ -673,6 +695,9 @@ public actor MoshClientSession {
     }
 
     private func acknowledgePendingOutbound(through ackNum: UInt64) {
+        if ackNum > lastRemoteAckedStateNum {
+            lastRemoteAckedStateNum = ackNum
+        }
         let acknowledged = pendingOutboundOrder.filter { $0 <= ackNum }
         guard !acknowledged.isEmpty else { return }
 
